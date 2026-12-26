@@ -1,0 +1,1989 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Hardened Global Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidWalletId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsernameId(username) {
+      return username is string &&
+        username.size() >= 3 &&
+        username.size() <= 24 &&
+        username.matches('^[a-z0-9_]{3,24}$');
+    }
+
+    function isValidHexHash(hash) {
+      return hash is string &&
+        hash.size() == 64 &&
+        hash.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidAccountId(accountId) {
+      return accountId is string &&
+        accountId.size() == 36 &&
+        accountId.matches('^acc_[a-f0-9]{32}$');
+    }
+
+    function isValidAdminRole(role) {
+      return role is string && role in ['super_admin', 'admin_1'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isSuperAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'harunaishaq2456@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin'
+        )
+      );
+    }
+
+    function isAdmin1() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'abba3timescyberguru@gmail.com' ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin_1'
+        )
+      );
+    }
+
+    function isStaffAdmin() {
+      return isSuperAdmin() || isAdmin1() || (
+        isVerifiedUser() && (
+          (
+            exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['admin', 'admin_1', 'super_admin']
+          ) ||
+          (
+            exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'super_admin', 'admin_1']
+          )
+        )
+      );
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'walletBalance',
+          'gmailConnected',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'fullName',
+          'username',
+          'email',
+          'phone',
+          'role',
+          'status',
+          'walletBalance',
+          'gmailConnected',
+          'hasTransactionPin',
+          'lastLoginAt',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 120 &&
+        (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120)) &&
+        (!('username' in data) || (data.username is string && data.username.size() <= 32)) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('role' in data) || (data.role is string && data.role in ['user', 'admin', 'super_admin', 'admin_1'])) &&
+        (!('status' in data) || (data.status is string && data.status in ['active', 'suspended', 'Active', 'Suspended'])) &&
+        data.walletBalance is number &&
+        data.walletBalance >= 0 &&
+        data.walletBalance <= 100000000 &&
+        data.gmailConnected is bool &&
+        (!('hasTransactionPin' in data) || data.hasTransactionPin is bool) &&
+        (!('lastLoginAt' in data) || data.lastLoginAt is timestamp) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAgentTransaction(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'reference',
+          'type',
+          'serviceId',
+          'description',
+          'amount',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId',
+          'reference',
+          'type',
+          'serviceId',
+          'description',
+          'amount',
+          'balanceBefore',
+          'balanceAfter',
+          'status',
+          'createdAt'
+        ]) &&
+        data.userId is string &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 80 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.type is string &&
+        data.type in ['PAYSTACK_FUNDING', 'SERVICE_DEBIT'] &&
+        data.serviceId is string &&
+        data.serviceId.size() >= 1 &&
+        data.serviceId.size() <= 64 &&
+        data.description is string &&
+        data.description.size() >= 1 &&
+        data.description.size() <= 240 &&
+        data.amount is number &&
+        data.amount >= -10000000 &&
+        data.amount <= 10000000 &&
+        (!('balanceBefore' in data) || (data.balanceBefore is number && data.balanceBefore >= 0 && data.balanceBefore <= 100000000)) &&
+        (!('balanceAfter' in data) || (data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 100000000)) &&
+        data.status is string &&
+        data.status in ['PENDING', 'PAID', 'COMPLETED', 'FAILED'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidServiceRequest(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'reference',
+          'serviceId',
+          'serviceLabel',
+          'inputSummary',
+          'fee',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId',
+          'reference',
+          'serviceId',
+          'serviceLabel',
+          'inputSummary',
+          'fee',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.userId is string &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 80 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.serviceId is string &&
+        data.serviceId.size() >= 1 &&
+        data.serviceId.size() <= 64 &&
+        data.serviceLabel is string &&
+        data.serviceLabel.size() >= 1 &&
+        data.serviceLabel.size() <= 80 &&
+        data.inputSummary is string &&
+        data.inputSummary.size() >= 1 &&
+        data.inputSummary.size() <= 240 &&
+        data.fee is number &&
+        data.fee >= 0 &&
+        data.fee <= 10000000 &&
+        data.status is string &&
+        data.status in ['Pending', 'Processing', 'Completed', 'Rejected'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameReservation(data, username) {
+      return data.keys().hasAll(['username', 'accountHash', 'createdAt']) &&
+        data.keys().hasOnly(['username', 'accountHash', 'createdAt']) &&
+        data.username is string &&
+        isValidUsernameId(data.username) &&
+        data.username == username &&
+        data.accountHash is string &&
+        isValidHexHash(data.accountHash) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPortalIdentifier(data, identifierHash) {
+      return data.keys().hasAll(['identifierHash', 'kind', 'accountId', 'createdAt']) &&
+        data.keys().hasOnly(['identifierHash', 'kind', 'accountId', 'createdAt']) &&
+        data.identifierHash is string &&
+        isValidHexHash(data.identifierHash) &&
+        data.identifierHash == identifierHash &&
+        data.kind is string &&
+        data.kind in ['username', 'email', 'phone'] &&
+        data.accountId is string &&
+        isValidAccountId(data.accountId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPortalAccountVault(data, accountId) {
+      return data.keys().hasAll([
+          'accountId',
+          'username',
+          'salt',
+          'authVerifier',
+          'cipherIv',
+          'cipherPayload',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'accountId',
+          'username',
+          'salt',
+          'authVerifier',
+          'cipherIv',
+          'cipherPayload',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.accountId is string &&
+        isValidAccountId(data.accountId) &&
+        data.accountId == accountId &&
+        data.username is string &&
+        isValidUsernameId(data.username) &&
+        data.salt is string &&
+        data.salt.size() >= 32 &&
+        data.salt.size() <= 64 &&
+        data.salt.matches('^[a-f0-9]{32,64}$') &&
+        data.authVerifier is string &&
+        isValidHexHash(data.authVerifier) &&
+        data.cipherIv is string &&
+        data.cipherIv.size() == 24 &&
+        data.cipherIv.matches('^[a-f0-9]{24}$') &&
+        data.cipherPayload is string &&
+        data.cipherPayload.size() >= 16 &&
+        data.cipherPayload.size() <= 16000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminVault(data, role) {
+      return data.keys().hasAll([
+          'role',
+          'salt',
+          'authVerifier',
+          'cipherIv',
+          'cipherPayload',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'role',
+          'salt',
+          'authVerifier',
+          'cipherIv',
+          'cipherPayload',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.role is string &&
+        isValidAdminRole(data.role) &&
+        data.role == role &&
+        data.salt is string &&
+        data.salt.size() >= 32 &&
+        data.salt.size() <= 64 &&
+        data.salt.matches('^[a-f0-9]{32,64}$') &&
+        data.authVerifier is string &&
+        isValidHexHash(data.authVerifier) &&
+        data.cipherIv is string &&
+        data.cipherIv.size() == 24 &&
+        data.cipherIv.matches('^[a-f0-9]{24}$') &&
+        data.cipherPayload is string &&
+        data.cipherPayload.size() >= 16 &&
+        data.cipherPayload.size() <= 8000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWalletSystemConfig(data, configId) {
+      return data.keys().hasAll([
+          'configId',
+          'resetEpoch',
+          'lastResetAtMs',
+          'lastResetRef',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'configId',
+          'resetEpoch',
+          'lastResetAtMs',
+          'lastResetRef',
+          'updatedAt'
+        ]) &&
+        data.configId == 'walletConfig' &&
+        data.configId == configId &&
+        data.resetEpoch is int &&
+        data.resetEpoch >= 1 &&
+        data.resetEpoch <= 1000000 &&
+        data.lastResetAtMs is int &&
+        data.lastResetAtMs > 0 &&
+        data.lastResetRef is string &&
+        data.lastResetRef.size() >= 3 &&
+        data.lastResetRef.size() <= 80 &&
+        data.lastResetRef.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalWallet(data, walletId) {
+      return data.keys().hasAll([
+          'walletId',
+          'walletBalance',
+          'walletBalanceKobo',
+          'resetEpoch',
+          'resetAtMs',
+          'lastTxId',
+          'txCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'walletId',
+          'walletBalance',
+          'walletBalanceKobo',
+          'resetEpoch',
+          'resetAtMs',
+          'lastTxId',
+          'txCount',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.walletId is string &&
+        isValidWalletId(data.walletId) &&
+        data.walletId == walletId &&
+        data.walletBalance is number &&
+        data.walletBalance >= 0 &&
+        data.walletBalance <= 100000000 &&
+        data.walletBalanceKobo is int &&
+        data.walletBalanceKobo >= 0 &&
+        data.walletBalanceKobo <= 10000000000 &&
+        (data.walletBalance * 100 - data.walletBalanceKobo) >= -1 &&
+        (data.walletBalance * 100 - data.walletBalanceKobo) <= 1 &&
+        data.resetEpoch is int &&
+        data.resetEpoch >= 0 &&
+        data.resetEpoch <= 1000000 &&
+        data.resetAtMs is int &&
+        data.resetAtMs >= 0 &&
+        data.lastTxId is string &&
+        data.lastTxId.size() >= 3 &&
+        data.lastTxId.size() <= 128 &&
+        data.lastTxId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.txCount is int &&
+        data.txCount >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPortalWalletTransaction(data, walletId, txId) {
+      return data.keys().hasAll([
+          'txId',
+          'userId',
+          'type',
+          'txKind',
+          'serviceId',
+          'description',
+          'amount',
+          'amountKobo',
+          'balanceBefore',
+          'balanceBeforeKobo',
+          'balanceAfter',
+          'balanceAfterKobo',
+          'reference',
+          'status',
+          'timestamp'
+        ]) &&
+        data.keys().hasOnly([
+          'txId',
+          'userId',
+          'type',
+          'txKind',
+          'serviceId',
+          'description',
+          'amount',
+          'amountKobo',
+          'balanceBefore',
+          'balanceBeforeKobo',
+          'balanceAfter',
+          'balanceAfterKobo',
+          'reference',
+          'status',
+          'timestamp'
+        ]) &&
+        data.txId is string &&
+        isValidId(data.txId) &&
+        data.txId == txId &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.userId == walletId &&
+        data.type is string &&
+        data.type in ['debit', 'credit'] &&
+        data.txKind is string &&
+        data.txKind in [
+          'PAYSTACK_FUNDING',
+          'SERVICE_DEBIT',
+          'WALLET_REFUND',
+          'ADMIN_CREDIT',
+          'ADMIN_DEBIT',
+          'ADMIN_RESET'
+        ] &&
+        data.serviceId is string &&
+        data.serviceId.size() >= 1 &&
+        data.serviceId.size() <= 64 &&
+        data.description is string &&
+        data.description.size() >= 1 &&
+        data.description.size() <= 240 &&
+        data.amount is number &&
+        data.amount >= 0 &&
+        data.amount <= 100000000 &&
+        data.amountKobo is int &&
+        data.amountKobo >= 0 &&
+        data.amountKobo <= 10000000000 &&
+        (data.txKind == 'ADMIN_RESET' || data.amountKobo > 0) &&
+        data.balanceBefore is number &&
+        data.balanceBefore >= 0 &&
+        data.balanceBefore <= 100000000 &&
+        data.balanceBeforeKobo is int &&
+        data.balanceBeforeKobo >= 0 &&
+        data.balanceBeforeKobo <= 10000000000 &&
+        data.balanceAfter is number &&
+        data.balanceAfter >= 0 &&
+        data.balanceAfter <= 100000000 &&
+        data.balanceAfterKobo is int &&
+        data.balanceAfterKobo >= 0 &&
+        data.balanceAfterKobo <= 10000000000 &&
+        (
+          (data.type == 'debit' && data.balanceBeforeKobo >= data.amountKobo && data.balanceAfterKobo == data.balanceBeforeKobo - data.amountKobo) ||
+          (data.type == 'credit' && data.amountKobo > 0 && data.balanceAfterKobo == data.balanceBeforeKobo + data.amountKobo)
+        ) &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 96 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.status is string &&
+        data.status in ['PAID', 'COMPLETED', 'FAILED', 'REFUNDED'] &&
+        data.timestamp is timestamp;
+    }
+
+    function isValidPaystackCreditLock(data, refHash) {
+      return data.keys().hasAll(['refHash', 'walletId', 'amountKobo', 'txId', 'createdAt']) &&
+        data.keys().hasOnly(['refHash', 'walletId', 'amountKobo', 'txId', 'createdAt']) &&
+        data.refHash is string &&
+        isValidHexHash(data.refHash) &&
+        data.refHash == refHash &&
+        data.walletId is string &&
+        isValidWalletId(data.walletId) &&
+        data.amountKobo is int &&
+        data.amountKobo > 0 &&
+        data.amountKobo <= 10000000000 &&
+        data.txId is string &&
+        isValidId(data.txId) &&
+        data.createdAt is timestamp;
+    }
+
+    // Strictly validates lightweight Firebase Storage metadata (mathematically blocks pdf_base64 / dataUrl blobs)
+    function isValidCloudStoredDocument(data, docId, expectedCategory, pathRegex) {
+      return data.keys().hasAll([
+          'docId',
+          'userId',
+          'category',
+          'downloadURL',
+          'storagePath',
+          'fileName',
+          'contentType',
+          'fileSize',
+          'reference',
+          'label',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'docId',
+          'userId',
+          'category',
+          'downloadURL',
+          'storagePath',
+          'fileName',
+          'contentType',
+          'fileSize',
+          'reference',
+          'label',
+          'createdAt'
+        ]) &&
+        data.docId is string &&
+        isValidWalletId(data.docId) &&
+        data.docId == docId &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.category is string &&
+        data.category == expectedCategory &&
+        data.downloadURL is string &&
+        data.downloadURL.size() >= 24 &&
+        data.downloadURL.size() <= 2048 &&
+        data.downloadURL.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*') &&
+        data.storagePath is string &&
+        data.storagePath.size() >= 8 &&
+        data.storagePath.size() <= 320 &&
+        data.storagePath.matches(pathRegex) &&
+        data.fileName is string &&
+        data.fileName.size() >= 3 &&
+        data.fileName.size() <= 140 &&
+        data.contentType is string &&
+        data.contentType in ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'] &&
+        data.fileSize is int &&
+        data.fileSize > 0 &&
+        data.fileSize <= 26214400 &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 120 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 180 &&
+        data.createdAt is timestamp;
+    }
+
+    // Strictly validates verified NIN/BVN slip records in /verifications/{docId} (blocks pdf_base64 blobs)
+    function isValidVerificationDocument(data, docId) {
+      return data.keys().hasAll([
+          'docId',
+          'userId',
+          'category',
+          'downloadURL',
+          'storagePath',
+          'fileName',
+          'contentType',
+          'fileSize',
+          'reference',
+          'label',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'docId',
+          'userId',
+          'category',
+          'downloadURL',
+          'storagePath',
+          'fileName',
+          'contentType',
+          'fileSize',
+          'reference',
+          'label',
+          'createdAt',
+          'type',
+          'bvn',
+          'nin',
+          'fullName',
+          'firstName',
+          'lastName',
+          'middleName',
+          'dateOfBirth',
+          'gender',
+          'phoneNumber',
+          'stateOfOrigin',
+          'address',
+          'residenceLga',
+          'trackingId',
+          'photoDownloadURL',
+          'photoStoragePath',
+          'photoUrl',
+          'pdfUrl',
+          'hasOriginalPdf',
+          'apiReference',
+          'slipType',
+          'method'
+        ]) &&
+        data.docId is string &&
+        isValidWalletId(data.docId) &&
+        data.docId == docId &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.category is string &&
+        data.category == 'verification' &&
+        data.downloadURL is string &&
+        (
+          data.downloadURL == '' ||
+          (
+            data.downloadURL.size() >= 24 &&
+            data.downloadURL.size() <= 2048 &&
+            data.downloadURL.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+          )
+        ) &&
+        data.storagePath is string &&
+        data.storagePath.size() >= 8 &&
+        data.storagePath.size() <= 320 &&
+        data.storagePath.matches('^(verifications|slips)/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_.\\-]+\\.pdf$') &&
+        data.fileName is string &&
+        data.fileName.size() >= 3 &&
+        data.fileName.size() <= 140 &&
+        data.contentType is string &&
+        data.contentType == 'application/pdf' &&
+        data.fileSize is int &&
+        data.fileSize >= 0 &&
+        data.fileSize <= 26214400 &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 120 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.label is string &&
+        data.label.size() >= 1 &&
+        data.label.size() <= 180 &&
+        (!('type' in data) || (data.type is string && data.type in [
+          'BVN_FULL_DETAILS',
+          'BVN_PREMIUM',
+          'NIN_BASIC',
+          'NIN_REGULAR',
+          'NIN_STANDARD',
+          'NIN_PREMIUM',
+          'NIN_VNIN',
+          'VERIFICATION'
+        ])) &&
+        (!('bvn' in data) || (data.bvn is string && (data.bvn == '' || data.bvn.matches('^[0-9]{11}$')))) &&
+        (!('nin' in data) || (data.nin is string && (data.nin == '' || data.nin.matches('^[0-9]{11}$')))) &&
+        (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 140)) &&
+        (!('firstName' in data) || (data.firstName is string && data.firstName.size() <= 80)) &&
+        (!('lastName' in data) || (data.lastName is string && data.lastName.size() <= 80)) &&
+        (!('middleName' in data) || (data.middleName is string && data.middleName.size() <= 80)) &&
+        (!('dateOfBirth' in data) || (data.dateOfBirth is string && data.dateOfBirth.size() <= 40)) &&
+        (!('gender' in data) || (data.gender is string && data.gender.size() <= 24)) &&
+        (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() <= 32)) &&
+        (!('stateOfOrigin' in data) || (data.stateOfOrigin is string && data.stateOfOrigin.size() <= 80)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 240)) &&
+        (!('residenceLga' in data) || (data.residenceLga is string && data.residenceLga.size() <= 80)) &&
+        (!('trackingId' in data) || (data.trackingId is string && data.trackingId.size() <= 96)) &&
+        (!('photoDownloadURL' in data) || (
+          data.photoDownloadURL is string &&
+          (
+            data.photoDownloadURL == '' ||
+            (
+              data.photoDownloadURL.size() >= 24 &&
+              data.photoDownloadURL.size() <= 2048 &&
+              data.photoDownloadURL.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+            )
+          )
+        )) &&
+        (!('photoStoragePath' in data) || (
+          data.photoStoragePath is string &&
+          (
+            data.photoStoragePath == '' ||
+            (
+              data.photoStoragePath.size() >= 8 &&
+              data.photoStoragePath.size() <= 320 &&
+              data.photoStoragePath.matches('^(verifications/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_.\\-]+|uploads/[a-zA-Z0-9_\\-]+/slips/[a-zA-Z0-9_.\\-]+)\\.(jpg|jpeg|png|webp)$')
+            )
+          )
+        )) &&
+        (!('photoUrl' in data) || (
+          data.photoUrl is string &&
+          (
+            data.photoUrl == '' ||
+            (
+              data.photoUrl.size() >= 24 &&
+              data.photoUrl.size() <= 2048 &&
+              data.photoUrl.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+            )
+          )
+        )) &&
+        (!('pdfUrl' in data) || (
+          data.pdfUrl is string &&
+          (
+            data.pdfUrl == '' ||
+            (
+              data.pdfUrl.size() >= 24 &&
+              data.pdfUrl.size() <= 2048 &&
+              data.pdfUrl.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+            )
+          )
+        )) &&
+        (!('hasOriginalPdf' in data) || data.hasOriginalPdf is bool) &&
+        (!('apiReference' in data) || (data.apiReference is string && data.apiReference.size() <= 120)) &&
+        (!('slipType' in data) || (data.slipType is string && data.slipType.size() <= 40)) &&
+        (!('method' in data) || (data.method is string && data.method.size() <= 24)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPortalProfile(data, profileId) {
+      return data.keys().hasAll([
+          'profileId',
+          'fullName',
+          'gender',
+          'dateOfBirth',
+          'state',
+          'lga',
+          'passportUrl',
+          'passportStoragePath',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'profileId',
+          'fullName',
+          'gender',
+          'dateOfBirth',
+          'state',
+          'lga',
+          'passportUrl',
+          'passportStoragePath',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.profileId is string &&
+        isValidWalletId(data.profileId) &&
+        data.profileId == profileId &&
+        data.fullName is string &&
+        data.fullName.size() >= 1 &&
+        data.fullName.size() <= 120 &&
+        data.gender is string &&
+        data.gender in ['', 'Male', 'Female'] &&
+        data.dateOfBirth is string &&
+        (data.dateOfBirth == '' || data.dateOfBirth.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')) &&
+        data.state is string &&
+        data.state.size() <= 64 &&
+        data.lga is string &&
+        data.lga.size() <= 80 &&
+        data.passportUrl is string &&
+        (
+          data.passportUrl == '' ||
+          (
+            data.passportUrl.size() >= 24 &&
+            data.passportUrl.size() <= 2048 &&
+            data.passportUrl.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+          )
+        ) &&
+        data.passportStoragePath is string &&
+        (
+          data.passportStoragePath == '' ||
+          (
+            data.passportStoragePath.size() >= 8 &&
+            data.passportStoragePath.size() <= 320 &&
+            data.passportStoragePath.matches('^uploads/[a-zA-Z0-9_\\-]+/slips/[a-zA-Z0-9_.\\-]+$')
+          )
+        ) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBvnRetrievalDocument(data, docId) {
+      return data.keys().hasAll([
+          'docId',
+          'userId',
+          'phoneNumber',
+          'firstName',
+          'lastName',
+          'retrievedBvn',
+          'status',
+          'amount',
+          'reference',
+          'providerTransactionId',
+          'providerTicketId',
+          'statusMessage',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'docId',
+          'userId',
+          'phoneNumber',
+          'firstName',
+          'lastName',
+          'retrievedBvn',
+          'status',
+          'amount',
+          'reference',
+          'providerTransactionId',
+          'providerTicketId',
+          'statusMessage',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.docId is string &&
+        isValidWalletId(data.docId) &&
+        data.docId == docId &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.phoneNumber is string &&
+        data.phoneNumber.size() == 11 &&
+        data.phoneNumber.matches('^0[0-9]{10}$') &&
+        data.firstName is string &&
+        data.firstName.size() >= 2 &&
+        data.firstName.size() <= 60 &&
+        data.lastName is string &&
+        data.lastName.size() >= 2 &&
+        data.lastName.size() <= 60 &&
+        (
+          data.retrievedBvn == null ||
+          (
+            data.retrievedBvn is string &&
+            data.retrievedBvn.size() == 11 &&
+            data.retrievedBvn.matches('^[0-9]{11}$')
+          )
+        ) &&
+        data.status is string &&
+        data.status in ['pending', 'completed', 'failed'] &&
+        data.amount is number &&
+        data.amount >= 0 &&
+        data.amount <= 10000000 &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 96 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.providerTransactionId is string &&
+        data.providerTransactionId.size() <= 96 &&
+        data.providerTicketId is string &&
+        data.providerTicketId.size() <= 96 &&
+        data.statusMessage is string &&
+        data.statusMessage.size() <= 240 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLogDocument(data, docId) {
+      return data.keys().hasAll([
+          'docId',
+          'userId',
+          'serviceType',
+          'title',
+          'reference',
+          'amount',
+          'status',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'docId',
+          'userId',
+          'serviceType',
+          'title',
+          'reference',
+          'amount',
+          'status',
+          'createdAt'
+        ]) &&
+        data.docId is string &&
+        isValidWalletId(data.docId) &&
+        data.docId == docId &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.serviceType is string &&
+        data.serviceType.size() >= 2 &&
+        data.serviceType.size() <= 48 &&
+        data.title is string &&
+        data.title.size() >= 2 &&
+        data.title.size() <= 180 &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 96 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.amount is number &&
+        data.amount >= 0 &&
+        data.amount <= 10000000 &&
+        data.status is string &&
+        data.status in ['success', 'pending', 'failed'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDataPlansSettings(data, settingId) {
+      return data.keys().hasAll(['settingId', 'priceOverrides', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['settingId', 'priceOverrides', 'updatedBy', 'updatedAt']) &&
+        data.settingId is string &&
+        data.settingId == 'data_plans' &&
+        data.settingId == settingId &&
+        data.priceOverrides is map &&
+        data.priceOverrides.size() <= 300 &&
+        data.updatedBy is string &&
+        data.updatedBy.size() <= 160 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDataOrderDocument(data, docId) {
+      return data.keys().hasAll([
+          'docId',
+          'userId',
+          'network',
+          'planId',
+          'planSize',
+          'planType',
+          'validity',
+          'phoneNumber',
+          'amount',
+          'status',
+          'reference',
+          'providerReference',
+          'message',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'docId',
+          'userId',
+          'network',
+          'planId',
+          'planSize',
+          'planType',
+          'validity',
+          'phoneNumber',
+          'amount',
+          'status',
+          'reference',
+          'providerReference',
+          'message',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.docId is string &&
+        isValidWalletId(data.docId) &&
+        data.docId == docId &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.network is string &&
+        data.network in ['MTN', 'GLO', 'AIRTEL', '9MOBILE'] &&
+        data.planId is string &&
+        data.planId.size() >= 2 &&
+        data.planId.size() <= 96 &&
+        data.planSize is string &&
+        data.planSize.size() >= 2 &&
+        data.planSize.size() <= 32 &&
+        data.planType is string &&
+        data.planType in ['GIFTING', 'SME', 'CGIFTING', 'DATATRANSFER'] &&
+        data.validity is string &&
+        data.validity.size() >= 1 &&
+        data.validity.size() <= 80 &&
+        data.phoneNumber is string &&
+        data.phoneNumber.size() == 11 &&
+        data.phoneNumber.matches('^0[0-9]{10}$') &&
+        data.amount is number &&
+        data.amount >= 1 &&
+        data.amount <= 1000000 &&
+        data.status is string &&
+        data.status in ['pending', 'success', 'failed'] &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 96 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.providerReference is string &&
+        data.providerReference.size() <= 96 &&
+        data.message is string &&
+        data.message.size() <= 240 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAtomicLedgerMatch(walletId, txData) {
+      return txData.txId == incoming().lastTxId &&
+        txData.userId == walletId &&
+        txData.balanceBeforeKobo == existing().walletBalanceKobo &&
+        txData.balanceAfterKobo == incoming().walletBalanceKobo &&
+        (
+          (
+            txData.type == 'debit' &&
+            txData.txKind == 'ADMIN_RESET' &&
+            incoming().walletBalanceKobo == 0 &&
+            incoming().resetEpoch > existing().resetEpoch &&
+            incoming().resetAtMs >= existing().resetAtMs &&
+            exists(/databases/$(database)/documents/portalSystem/walletConfig) &&
+            get(/databases/$(database)/documents/portalSystem/walletConfig).data.resetEpoch == incoming().resetEpoch
+          ) ||
+          (
+            txData.type == 'debit' &&
+            txData.txKind != 'ADMIN_RESET' &&
+            txData.amountKobo > 0 &&
+            existing().walletBalanceKobo >= txData.amountKobo &&
+            incoming().walletBalanceKobo == existing().walletBalanceKobo - txData.amountKobo &&
+            incoming().resetEpoch == existing().resetEpoch &&
+            incoming().resetAtMs == existing().resetAtMs
+          ) ||
+          (
+            txData.type == 'credit' &&
+            txData.amountKobo > 0 &&
+            incoming().walletBalanceKobo == existing().walletBalanceKobo + txData.amountKobo &&
+            incoming().resetEpoch == existing().resetEpoch &&
+            incoming().resetAtMs == existing().resetAtMs
+          )
+        );
+    }
+
+    function isAtomicWalletLedgerUpdate(walletId) {
+      return existsAfter(/databases/$(database)/documents/portalWallets/$(walletId)/transactions/$(incoming().lastTxId)) &&
+        isValidAtomicLedgerMatch(
+          walletId,
+          getAfter(/databases/$(database)/documents/portalWallets/$(walletId)/transactions/$(incoming().lastTxId)).data
+        );
+    }
+
+    function isValidAdminMember(data, adminId) {
+      return data.keys().hasAll([
+          'adminId',
+          'email',
+          'role',
+          'permissions',
+          'addedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'adminId',
+          'uid',
+          'email',
+          'displayName',
+          'role',
+          'permissions',
+          'addedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.adminId is string &&
+        isValidId(data.adminId) &&
+        data.adminId == adminId &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        data.email is string &&
+        data.email.size() >= 3 &&
+        data.email.size() <= 160 &&
+        (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120)) &&
+        data.role is string &&
+        data.role in ['admin', 'admin_1', 'super_admin'] &&
+        data.permissions is list &&
+        data.permissions.size() <= 20 &&
+        (data.permissions.size() == 0 || data.permissions[0] is string) &&
+        data.addedBy is string &&
+        data.addedBy.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, logId) {
+      return data.keys().hasAll([
+          'logId',
+          'adminEmail',
+          'actionType',
+          'targetId',
+          'details',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId',
+          'adminEmail',
+          'adminUid',
+          'actionType',
+          'targetId',
+          'details',
+          'actorUid',
+          'actorEmail',
+          'actorName',
+          'actorRole',
+          'action',
+          'referenceId',
+          'summary',
+          'status',
+          'timestamp',
+          'createdAt'
+        ]) &&
+        data.logId is string &&
+        isValidWalletId(data.logId) &&
+        data.logId == logId &&
+        data.adminEmail is string &&
+        data.adminEmail.size() >= 3 &&
+        data.adminEmail.size() <= 160 &&
+        (!('adminUid' in data) || (data.adminUid is string && data.adminUid.size() <= 128)) &&
+        data.actionType is string &&
+        data.actionType.size() >= 2 &&
+        data.actionType.size() <= 64 &&
+        data.targetId is string &&
+        data.targetId.size() <= 160 &&
+        data.details is string &&
+        data.details.size() <= 500 &&
+        (!('actorUid' in data) || (data.actorUid is string && data.actorUid.size() <= 128)) &&
+        (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 160)) &&
+        (!('actorName' in data) || (data.actorName is string && data.actorName.size() <= 120)) &&
+        (!('actorRole' in data) || (data.actorRole is string && data.actorRole in ['user', 'admin', 'super_admin'])) &&
+        (!('action' in data) || (data.action is string && data.action.size() <= 64)) &&
+        (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 160)) &&
+        (!('summary' in data) || (data.summary is string && data.summary.size() <= 500)) &&
+        (!('status' in data) || (data.status is string && data.status in ['success', 'failed'])) &&
+        (!('timestamp' in data) || data.timestamp is timestamp) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidServiceConfig(data, serviceId) {
+      return data.keys().hasAll([
+          'serviceId',
+          'name',
+          'category',
+          'status',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'serviceId',
+          'name',
+          'category',
+          'status',
+          'suspendMessage',
+          'allowedUserIds',
+          'suspendReason',
+          'allowedUsers',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.serviceId is string &&
+        isValidWalletId(data.serviceId) &&
+        data.serviceId == serviceId &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 120 &&
+        data.category is string &&
+        data.category.size() >= 1 &&
+        data.category.size() <= 64 &&
+        data.status is string &&
+        data.status in ['active', 'hidden', 'suspended'] &&
+        (!('suspendMessage' in data) || (data.suspendMessage is string && data.suspendMessage.size() <= 280)) &&
+        (!('suspendReason' in data) || (data.suspendReason is string && data.suspendReason.size() <= 280)) &&
+        (!('allowedUserIds' in data) || (data.allowedUserIds is list && data.allowedUserIds.size() <= 200 && (data.allowedUserIds.size() == 0 || data.allowedUserIds[0] is string))) &&
+        (!('allowedUsers' in data) || (data.allowedUsers is list && data.allowedUsers.size() <= 200 && (data.allowedUsers.size() == 0 || data.allowedUsers[0] is string))) &&
+        data.updatedBy is string &&
+        data.updatedBy.size() <= 160 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReviewRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId',
+          'reference',
+          'userId',
+          'userEmail',
+          'userName',
+          'category',
+          'serviceId',
+          'serviceTitle',
+          'targetIdentity',
+          'details',
+          'fee',
+          'status',
+          'adminComment',
+          'resultDownloadURL',
+          'resultStoragePath',
+          'resultFileName',
+          'attachments',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId',
+          'reference',
+          'userId',
+          'userEmail',
+          'userName',
+          'userPhone',
+          'paymentStatus',
+          'submittedFields',
+          'category',
+          'serviceId',
+          'serviceTitle',
+          'targetIdentity',
+          'details',
+          'fee',
+          'status',
+          'adminComment',
+          'resultDownloadURL',
+          'resultStoragePath',
+          'resultFileName',
+          'attachments',
+          'reviewedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.requestId is string &&
+        isValidWalletId(data.requestId) &&
+        data.requestId == requestId &&
+        data.reference is string &&
+        data.reference.size() >= 3 &&
+        data.reference.size() <= 96 &&
+        data.reference.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.userId is string &&
+        isValidWalletId(data.userId) &&
+        data.userEmail is string &&
+        data.userEmail.size() <= 160 &&
+        data.userName is string &&
+        data.userName.size() <= 120 &&
+        (!('userPhone' in data) || (data.userPhone is string && data.userPhone.size() <= 32)) &&
+        (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['PAID', 'REFUNDED', 'PENDING'])) &&
+        (!('submittedFields' in data) || (data.submittedFields is map && data.submittedFields.size() <= 45)) &&
+        data.category is string &&
+        data.category.size() <= 48 &&
+        data.serviceId is string &&
+        data.serviceId.size() <= 64 &&
+        data.serviceTitle is string &&
+        data.serviceTitle.size() <= 140 &&
+        data.targetIdentity is string &&
+        data.targetIdentity.size() <= 180 &&
+        data.details is string &&
+        data.details.size() <= 1800 &&
+        data.fee is number &&
+        data.fee >= 0 &&
+        data.fee <= 10000000 &&
+        data.status is string &&
+        data.status in [
+          'Pending Review',
+          'In Progress',
+          'Completed / Released',
+          'Action Required',
+          'Rejected'
+        ] &&
+        data.adminComment is string &&
+        data.adminComment.size() <= 600 &&
+        data.resultDownloadURL is string &&
+        (
+          data.resultDownloadURL == '' ||
+          (
+            data.resultDownloadURL.size() >= 24 &&
+            data.resultDownloadURL.size() <= 2048 &&
+            data.resultDownloadURL.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+          )
+        ) &&
+        data.resultStoragePath is string &&
+        data.resultStoragePath.size() <= 320 &&
+        data.resultFileName is string &&
+        data.resultFileName.size() <= 140 &&
+        data.attachments is list &&
+        data.attachments.size() <= 10 &&
+        (data.attachments.size() == 0 || data.attachments[0] is map) &&
+        data.reviewedBy is string &&
+        data.reviewedBy.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBroadcastNotification(data, notifId) {
+      return data.keys().hasAll([
+          'notifId',
+          'format',
+          'title',
+          'message',
+          'imageUrl',
+          'imageStoragePath',
+          'targetType',
+          'targetUsers',
+          'active',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notifId',
+          'format',
+          'title',
+          'message',
+          'imageUrl',
+          'imageStoragePath',
+          'targetType',
+          'targetUsers',
+          'active',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.notifId is string &&
+        isValidWalletId(data.notifId) &&
+        data.notifId == notifId &&
+        data.format is string &&
+        data.format in ['image', 'text', 'image_text'] &&
+        data.title is string &&
+        data.title.size() <= 140 &&
+        data.message is string &&
+        data.message.size() <= 1200 &&
+        data.imageUrl is string &&
+        (
+          data.imageUrl == '' ||
+          (
+            data.imageUrl.size() >= 24 &&
+            data.imageUrl.size() <= 2048 &&
+            data.imageUrl.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*')
+          )
+        ) &&
+        data.imageStoragePath is string &&
+        data.imageStoragePath.size() <= 320 &&
+        data.targetType is string &&
+        data.targetType in ['all', 'targeted'] &&
+        data.targetUsers is list &&
+        data.targetUsers.size() <= 100 &&
+        (data.targetUsers.size() == 0 || data.targetUsers[0] is string) &&
+        data.active is bool &&
+        data.createdBy is string &&
+        data.createdBy.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // Super-Admin managed administrator records (prevents Super Admin self-deletion)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (request.auth.uid == adminId || isStaffAdmin());
+      allow list: if isStaffAdmin();
+
+      allow create: if isSuperAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminMember(incoming(), adminId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidId(adminId) &&
+        isValidAdminMember(incoming(), adminId) &&
+        incoming().adminId == existing().adminId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() &&
+        isValidId(adminId) &&
+        adminId != request.auth.uid &&
+        existing().email != 'harunaishaq2456@gmail.com';
+    }
+
+    // Immutable Security & Activity Audit Logs (append-only; users can log ONLY their own role='user' events; only Staff Admins can read)
+    match /audit_logs/{logId} {
+      allow get: if isStaffAdmin() && isValidWalletId(logId);
+      allow list: if isStaffAdmin();
+
+      allow create: if isValidWalletId(logId) &&
+        isValidAuditLog(incoming(), logId) &&
+        incoming().createdAt == request.time &&
+        (!('timestamp' in incoming()) || incoming().timestamp == request.time) && (
+          isStaffAdmin() ||
+          (
+            isSignedIn() &&
+            'actorUid' in incoming() &&
+            incoming().actorUid == request.auth.uid &&
+            'actorRole' in incoming() &&
+            incoming().actorRole == 'user'
+          )
+        );
+
+      allow update, delete: if false;
+    }
+
+    // Service & Product Visibility / Suspension Controls (public read-only, strictly Admin write)
+    match /services/{serviceId} {
+      allow get: if isValidWalletId(serviceId);
+      allow list: if request.query.limit <= 100;
+
+      allow create, update: if isStaffAdmin() &&
+        isValidWalletId(serviceId) &&
+        isValidServiceConfig(incoming(), serviceId) &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidWalletId(serviceId);
+    }
+
+    // Manual Review Workflow Queue (CAC, NIN Modification, BVN Modification)
+    match /review_requests/{requestId} {
+      allow get: if isValidWalletId(requestId);
+      allow list: if isStaffAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(requestId) &&
+        isValidReviewRequest(incoming(), requestId) &&
+        incoming().status == 'Pending Review' &&
+        incoming().adminComment == '' &&
+        incoming().resultDownloadURL == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isStaffAdmin() &&
+        isValidWalletId(requestId) &&
+        isValidReviewRequest(incoming(), requestId) &&
+        incoming().requestId == existing().requestId &&
+        incoming().userId == existing().userId &&
+        incoming().reference == existing().reference &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidWalletId(requestId);
+    }
+
+    // Admin Broadcast Pop-ups & Notifications (read-only for users, strictly Admin write)
+    match /notifications/{notifId} {
+      allow get: if isValidWalletId(notifId);
+      allow list: if isStaffAdmin() || request.query.limit <= 50;
+
+      allow create: if isStaffAdmin() &&
+        isValidWalletId(notifId) &&
+        isValidBroadcastNotification(incoming(), notifId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isStaffAdmin() &&
+        isValidWalletId(notifId) &&
+        isValidBroadcastNotification(incoming(), notifId) &&
+        incoming().notifId == existing().notifId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isStaffAdmin() && isValidWalletId(notifId);
+    }
+
+    // Zero-PII encrypted admin credential vault (immutable one-time bootstrap, updates strictly Super Admin)
+    match /adminVaults/{role} {
+      allow get: if isValidAdminRole(role);
+      allow list: if false;
+
+      allow create: if isValidAdminRole(role) &&
+        isValidAdminVault(incoming(), role) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin() &&
+        isValidAdminRole(role) &&
+        isValidAdminVault(incoming(), role) &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidAdminRole(role);
+    }
+
+    // Public zero-PII unique username registry (single-doc get only, immutable once claimed)
+    match /usernames/{username} {
+      allow get: if isValidUsernameId(username);
+      allow list: if false;
+
+      allow create: if isValidUsernameId(username) &&
+        isValidUsernameReservation(incoming(), username) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidUsernameId(username);
+    }
+
+    // Blinded SHA-256 identifier lookup index (no plaintext email/phone/username; single-doc get only)
+    match /portalIdentifiers/{identifierHash} {
+      allow get: if isValidHexHash(identifierHash);
+      allow list: if false;
+
+      allow create: if isValidHexHash(identifierHash) &&
+        isValidPortalIdentifier(incoming(), identifierHash) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/portalAccounts/$(incoming().accountId));
+
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidHexHash(identifierHash);
+    }
+
+    // Encrypted account vault (AES-256-GCM ciphertext only, zero plaintext PII, atomic with username reservation)
+    match /portalAccounts/{accountId} {
+      allow get: if isValidAccountId(accountId);
+      allow list: if false;
+
+      allow create: if isValidAccountId(accountId) &&
+        isValidPortalAccountVault(incoming(), accountId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/usernames/$(incoming().username));
+
+      allow update: if isSuperAdmin() &&
+        isValidAccountId(accountId) &&
+        isValidPortalAccountVault(incoming(), accountId) &&
+        incoming().accountId == existing().accountId &&
+        incoming().username == existing().username &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidAccountId(accountId);
+    }
+
+    // Global monotonic wallet reset epoch config (strictly monotonic +1; no rollbacks, no deletes)
+    match /portalSystem/{configId} {
+      allow get: if configId == 'walletConfig';
+      allow list: if false;
+
+      allow create: if configId == 'walletConfig' &&
+        isValidWalletSystemConfig(incoming(), configId) &&
+        incoming().resetEpoch == 1 &&
+        incoming().updatedAt == request.time;
+
+      allow update: if configId == 'walletConfig' &&
+        isValidWalletSystemConfig(incoming(), configId) &&
+        incoming().resetEpoch == existing().resetEpoch + 1 &&
+        incoming().lastResetAtMs > existing().lastResetAtMs &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Authoritative Cloud Firestore Wallets (strictly ₦0.00 on creation; atomic ledger-verified updates only; no deletes)
+    match /portalWallets/{walletId} {
+      allow get: if isValidWalletId(walletId);
+      allow list: if false;
+
+      allow create: if isValidWalletId(walletId) &&
+        isValidPortalWallet(incoming(), walletId) &&
+        incoming().walletBalance == 0 &&
+        incoming().walletBalanceKobo == 0 &&
+        incoming().txCount == 0 &&
+        incoming().lastTxId == 'init' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidWalletId(walletId) &&
+        isValidPortalWallet(incoming(), walletId) &&
+        incoming().walletId == existing().walletId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().txCount == existing().txCount + 1 &&
+        incoming().lastTxId != existing().lastTxId &&
+        isAtomicWalletLedgerUpdate(walletId);
+
+      allow delete: if false;
+
+      // Subcollection: Immutable Atomic Wallet Transactions (Master Gate checks parent wallet)
+      match /transactions/{txId} {
+        allow get: if isValidWalletId(walletId) &&
+          isValidId(txId) &&
+          exists(/databases/$(database)/documents/portalWallets/$(walletId));
+
+        allow list: if isValidWalletId(walletId) &&
+          existing().userId == walletId &&
+          exists(/databases/$(database)/documents/portalWallets/$(walletId));
+
+        allow create: if isValidWalletId(walletId) &&
+          isValidId(txId) &&
+          isValidPortalWalletTransaction(incoming(), walletId, txId) &&
+          incoming().timestamp == request.time &&
+          exists(/databases/$(database)/documents/portalWallets/$(walletId)) &&
+          getAfter(/databases/$(database)/documents/portalWallets/$(walletId)).data.lastTxId == txId;
+
+        allow update, delete: if false;
+      }
+    }
+
+    // Permanent Paystack Reference Idempotency Locks (one-time create bound to wallet credit; never editable or deletable)
+    match /paystackCredits/{refHash} {
+      allow get: if isValidHexHash(refHash);
+      allow list: if false;
+
+      allow create: if isValidHexHash(refHash) &&
+        isValidPaystackCreditLock(incoming(), refHash) &&
+        incoming().createdAt == request.time &&
+        existsAfter(/databases/$(database)/documents/portalWallets/$(incoming().walletId)/transactions/$(incoming().txId));
+
+      allow update, delete: if false;
+    }
+
+    // =========================================================================
+    // Direct-to-Firebase-Storage Lightweight Metadata Collections
+    // (Strictly blocks pdf_base64 / binary dataUrl; enforces Firebase Storage URLs & folder paths)
+    // =========================================================================
+
+    // 1. User-uploaded NIN slips -> Firebase Storage: uploads/{uid}/slips/{fileId}
+    match /slipUploads/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isSuperAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidCloudStoredDocument(
+          incoming(),
+          docId,
+          'slip_upload',
+          '^uploads/[a-zA-Z0-9_\\-]+/slips/[a-zA-Z0-9_.\\-]+$'
+        ) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidWalletId(docId);
+    }
+
+    // 2. Verified 3X Hub slips -> Firebase Storage: verifications/{uid}/{reference}.pdf
+    match /verifications/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isSuperAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidVerificationDocument(incoming(), docId) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidWalletId(docId) &&
+        isValidVerificationDocument(incoming(), docId) &&
+        incoming().docId == existing().docId &&
+        incoming().userId == existing().userId &&
+        incoming().reference == existing().reference &&
+        incoming().createdAt == existing().createdAt && (
+          isSuperAdmin() ||
+          (
+            (
+              existing().downloadURL == '' ||
+              !('pdfUrl' in existing()) ||
+              existing().pdfUrl == '' ||
+              !('hasOriginalPdf' in existing()) ||
+              existing().hasOriginalPdf == false
+            ) &&
+            incoming().downloadURL != '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['downloadURL', 'pdfUrl', 'hasOriginalPdf', 'storagePath', 'fileSize', 'apiReference'])
+          ) ||
+          (
+            (!('photoDownloadURL' in existing()) || existing().photoDownloadURL == '' || !('photoUrl' in existing()) || existing().photoUrl == '') &&
+            incoming().downloadURL == existing().downloadURL &&
+            incoming().storagePath == existing().storagePath &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'photoDownloadURL',
+              'photoStoragePath',
+              'photoUrl',
+              'fullName',
+              'firstName',
+              'lastName',
+              'middleName',
+              'dateOfBirth',
+              'gender',
+              'phoneNumber',
+              'stateOfOrigin',
+              'address',
+              'residenceLga',
+              'trackingId',
+              'nin',
+              'bvn'
+            ])
+          )
+        );
+
+      allow delete: if isStaffAdmin() && isValidWalletId(docId);
+    }
+
+    // 3. Generated A4 5-Card Plastic ID PDFs -> Firebase Storage: a4_sheets/{uid}/{batchId}.pdf
+    match /a4_batches/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isSuperAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidCloudStoredDocument(
+          incoming(),
+          docId,
+          'a4_sheet',
+          '^a4_sheets/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_.\\-]+\\.pdf$'
+        ) &&
+        incoming().contentType == 'application/pdf' &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidWalletId(docId);
+    }
+
+    // 4. Payment receipts / proofs -> Firebase Storage: receipts/{uid}/{txId}
+    match /receipts/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isSuperAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidCloudStoredDocument(
+          incoming(),
+          docId,
+          'receipt',
+          '^receipts/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_.\\-]+$'
+        ) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidWalletId(docId);
+    }
+
+    // 5. Persistent Portal User Profiles (single-doc get only; strictly blocks base64 blobs)
+    match /portalProfiles/{profileId} {
+      allow get: if isValidWalletId(profileId);
+      allow list: if false;
+
+      allow create: if isValidWalletId(profileId) &&
+        isValidPortalProfile(incoming(), profileId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidWalletId(profileId) &&
+        isValidPortalProfile(incoming(), profileId) &&
+        incoming().profileId == existing().profileId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidWalletId(profileId);
+    }
+
+    // 6. Permanent BVN Retrieval History (11-digit BVN only; terminal state locking after completed/failed)
+    match /bvn_retrievals/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isStaffAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidBvnRetrievalDocument(incoming(), docId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidWalletId(docId) &&
+        isValidBvnRetrievalDocument(incoming(), docId) &&
+        incoming().docId == existing().docId &&
+        incoming().userId == existing().userId &&
+        incoming().phoneNumber == existing().phoneNumber &&
+        incoming().firstName == existing().firstName &&
+        incoming().lastName == existing().lastName &&
+        incoming().amount == existing().amount &&
+        incoming().reference == existing().reference &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isStaffAdmin() ||
+          (
+            existing().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'retrievedBvn',
+              'status',
+              'statusMessage',
+              'providerTransactionId',
+              'providerTicketId',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidWalletId(docId);
+    }
+
+    // 7. Unified Immutable Activity Logs
+    match /activity_logs/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isStaffAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidActivityLogDocument(incoming(), docId) &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isSuperAdmin() && isValidWalletId(docId);
+    }
+
+    // 8. Admin-Editable Data Plan Price Settings (settings/data_plans)
+    match /settings/{settingId} {
+      allow get: if settingId == 'data_plans';
+      allow list: if false;
+
+      allow create, update: if settingId == 'data_plans' &&
+        isStaffAdmin() &&
+        isValidDataPlansSettings(incoming(), settingId) &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // 9. Permanent Buy Data Orders History (index-free userId filter; terminal state locking)
+    match /data_orders/{docId} {
+      allow get: if isValidWalletId(docId);
+      allow list: if isStaffAdmin() || (request.query.limit <= 60 && isValidWalletId(existing().userId));
+
+      allow create: if isValidWalletId(docId) &&
+        isValidDataOrderDocument(incoming(), docId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidWalletId(docId) &&
+        isValidDataOrderDocument(incoming(), docId) &&
+        incoming().docId == existing().docId &&
+        incoming().userId == existing().userId &&
+        incoming().network == existing().network &&
+        incoming().planId == existing().planId &&
+        incoming().phoneNumber == existing().phoneNumber &&
+        incoming().amount == existing().amount &&
+        incoming().reference == existing().reference &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isStaffAdmin() ||
+          (
+            existing().status == 'pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'providerReference',
+              'message',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidWalletId(docId);
+    }
+
+    // Private user profiles (PII strictly isolated; starting balance ₦0.00; no self-escalation of role or walletBalance)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isStaffAdmin());
+      allow list: if isSignedIn() && (isStaffAdmin() || existing().uid == request.auth.uid);
+
+      allow create: if isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == userId &&
+        incoming().walletBalance == 0 &&
+        (!('role' in incoming()) || incoming().role == 'user') &&
+        (!('status' in incoming()) || incoming().status == 'active') &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          (
+            isSignedIn() &&
+            isOwner(userId) &&
+            (
+              !('email' in request.auth.token) ||
+              incoming().email == request.auth.token.email
+            )
+          ) ||
+          (
+            isValidAccountId(userId) &&
+            existsAfter(/databases/$(database)/documents/portalAccounts/$(userId))
+          )
+        );
+
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isStaffAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().email == existing().email &&
+            incoming().walletBalance == existing().walletBalance &&
+            (!('role' in incoming()) || ('role' in existing() && incoming().role == existing().role) || (!('role' in existing()) && incoming().role == 'user')) &&
+            (!('status' in incoming()) || ('status' in existing() && incoming().status == existing().status) || (!('status' in existing()) && incoming().status == 'active')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'fullName',
+              'username',
+              'phone',
+              'gmailConnected',
+              'hasTransactionPin',
+              'lastLoginAt',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSuperAdmin() &&
+        isValidId(userId) &&
+        userId != request.auth.uid &&
+        (!('email' in existing()) || existing().email != 'harunaishaq2456@gmail.com');
+
+      // Subcollection: Immutable Agent Transactions (Master Gate checks parent /users/{userId})
+      match /transactions/{txId} {
+        allow get: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(txId) &&
+          (isOwner(userId) || isSuperAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn() &&
+          isValidId(userId) &&
+          (isOwner(userId) || isSuperAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(txId) &&
+          isOwner(userId) &&
+          isValidAgentTransaction(incoming(), userId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update, delete: if false;
+      }
+
+      // Subcollection: Service Requests (Master Gate checks parent /users/{userId})
+      match /serviceRequests/{requestId} {
+        allow get: if isSignedIn() &&
+          isValidId(userId) &&
+          isValidId(requestId) &&
+          (isOwner(userId) || isStaffAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn() &&
+          isValidId(userId) &&
+          (isOwner(userId) || isStaffAdmin()) &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(requestId) &&
+          isOwner(userId) &&
+          isValidServiceRequest(incoming(), userId) &&
+          incoming().userId == request.auth.uid &&
+          incoming().status in ['Pending', 'Completed'] &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(requestId) &&
+          isValidServiceRequest(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/users/$(userId)) && (
+            isSuperAdmin() ||
+            (
+              isAdmin1() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              isOwner(userId) &&
+              !(existing().status in ['Completed', 'Rejected']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          );
+
+        allow delete: if isSuperAdmin() && isValidId(userId) && isValidId(requestId);
+      }
+    }
+  }
+}

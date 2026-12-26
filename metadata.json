@@ -1,0 +1,6 @@
+{
+  "name": "ABBA3TIMES DIGITAL | 3D Identity, VTU & Agency Portal",
+  "description": "Next-Gen 3D Identity, NIN & BVN Verification, Modification, CAC Registration, and Automated VTU Digital Hub with 3D Animated Login & Sign Up.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

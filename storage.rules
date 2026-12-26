@@ -1,0 +1,111 @@
+rules_version = '2';
+
+// 3X Hub Firebase Storage Security Rules
+// - Enforces structured folders, 25 MB max file size, and PDF/PNG/JPG/WEBP MIME allowlist.
+// - Immutable uploads: normal users can create new unique files only (no overwrites, no deletes).
+// - Deletes are strictly restricted to verified 3X Hub staff admins.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isStaffAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in [
+          'harunaishaq2456@gmail.com',
+          'abba3timescyberguru@gmail.com'
+        ];
+    }
+
+    function isAllowedDocument() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 25 * 1024 * 1024 &&
+        request.resource.contentType in [
+          'application/pdf',
+          'image/png',
+          'image/jpeg',
+          'image/webp'
+        ];
+    }
+
+    function isAllowedPdf() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 25 * 1024 * 1024 &&
+        request.resource.contentType == 'application/pdf';
+    }
+
+    function isValidSegment(seg) {
+      return seg is string && seg.size() >= 3 && seg.size() <= 128 && seg.matches('^[a-zA-Z0-9_.\\-]+$');
+    }
+
+    // 1. User-uploaded slips, photos & documents (PDF/PNG/JPG/WEBP): uploads/{uid}/slips/{fileId}
+    match /uploads/{uid}/slips/{fileId} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileId);
+      allow create: if isValidSegment(uid) && isValidSegment(fileId) && resource == null && isAllowedDocument();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileId);
+    }
+
+    // 2. Verified 3X Hub slips (PDF) & original verified portrait photos (PNG/JPG/WEBP): verifications/{uid}/{fileName}
+    match /verifications/{uid}/{fileName} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileName);
+      allow create: if isValidSegment(uid) && isValidSegment(fileName) && resource == null && isAllowedDocument();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileName);
+    }
+
+    // 2b. Permanent official verification PDF slips: slips/{uid}/{fileName}
+    match /slips/{uid}/{fileName} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileName);
+      allow create: if isValidSegment(uid) && isValidSegment(fileName) && resource == null && isAllowedPdf();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileName);
+    }
+
+    // 3. Generated A4 5-Card Plastic ID PDFs: a4_sheets/{uid}/{fileName}
+    match /a4_sheets/{uid}/{fileName} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileName);
+      allow create: if isValidSegment(uid) && isValidSegment(fileName) && resource == null && isAllowedPdf();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileName);
+    }
+
+    // 4. Payment receipts / proofs: receipts/{uid}/{fileName}
+    match /receipts/{uid}/{fileName} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileName);
+      allow create: if isValidSegment(uid) && isValidSegment(fileName) && resource == null && isAllowedDocument();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileName);
+    }
+
+    // 5. AI Passport Photo Studio exports: users/{uid}/passports/{fileId}
+    match /users/{uid}/passports/{fileId} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileId);
+      allow create: if isValidSegment(uid) && isValidSegment(fileId) && resource == null && isAllowedDocument();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileId);
+    }
+
+    // 6. Admin Broadcast Pop-up Images: notifications/{uid}/{fileName}
+    match /notifications/{uid}/{fileName} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileName);
+      allow create: if (isStaffAdmin() || (request.auth != null && request.auth.uid == uid)) && isValidSegment(uid) && isValidSegment(fileName) && resource == null && isAllowedDocument();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileName);
+    }
+
+    // 7. Admin Manual Review Released Result Files (CAC / NIN / BVN / TIN / Attestation / Newspaper PDFs & Images): review_results/{uid}/{fileName}
+    match /review_results/{uid}/{fileName} {
+      allow read: if isValidSegment(uid) && isValidSegment(fileName);
+      allow create: if (isStaffAdmin() || (request.auth != null && request.auth.uid == uid)) && isValidSegment(uid) && isValidSegment(fileName) && resource == null && isAllowedDocument();
+      allow update: if false;
+      allow delete: if isStaffAdmin() && isValidSegment(uid) && isValidSegment(fileName);
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

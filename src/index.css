@@ -1,0 +1,506 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body {
+    font-family: 'Space Grotesk', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background-color: #040714;
+    color: #f8fafc;
+  }
+}
+
+.dashboard-grid-bg {
+  background-color: #040714;
+  background-image:
+    radial-gradient(circle at 14% 12%, rgba(56, 189, 248, 0.14), transparent 36%),
+    radial-gradient(circle at 86% 18%, rgba(99, 102, 241, 0.14), transparent 38%),
+    radial-gradient(circle at 50% 90%, rgba(16, 185, 129, 0.08), transparent 42%),
+    linear-gradient(rgba(148, 163, 184, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.045) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 34px 34px, 34px 34px;
+}
+
+.glass-card {
+  background: linear-gradient(155deg, rgba(13, 22, 41, 0.92), rgba(7, 13, 27, 0.94));
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 46px rgba(2, 6, 23, 0.55);
+}
+
+.glow-btn {
+  background: linear-gradient(135deg, #38bdf8 0%, #22d3ee 50%, #34d399 100%);
+  box-shadow: 0 8px 24px rgba(56, 189, 248, 0.28);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
+}
+
+.glow-btn:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 10px 30px rgba(56, 189, 248, 0.4);
+}
+
+.glow-btn:active {
+  transform: scale(0.985);
+}
+
+@keyframes float3d {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+
+.floating-3d {
+  animation: float3d 5s ease-in-out infinite;
+}
+
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee-track {
+  display: inline-flex;
+  width: max-content;
+  white-space: nowrap;
+  animation: marqueeScroll 28s linear infinite;
+}
+
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+
+@keyframes orbitCw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orbitCcw {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+.orbit-revolve-cw {
+  animation: orbitCw 36s linear infinite;
+  will-change: transform;
+}
+
+.orbit-counter-cw {
+  animation: orbitCcw 36s linear infinite;
+  will-change: transform;
+}
+
+.orbit-revolve-ccw {
+  animation: orbitCcw 52s linear infinite;
+  will-change: transform;
+}
+
+.orbit-counter-ccw {
+  animation: orbitCw 52s linear infinite;
+  will-change: transform;
+}
+
+.orbit-self-spin {
+  animation: orbitCw 12s linear infinite;
+  will-change: transform;
+}
+
+.orbit-self-spin-reverse {
+  animation: orbitCcw 16s linear infinite;
+  will-change: transform;
+}
+
+.orbital-stage:hover .orbit-revolve-cw,
+.orbital-stage:hover .orbit-counter-cw,
+.orbital-stage:hover .orbit-revolve-ccw,
+.orbital-stage:hover .orbit-counter-ccw,
+.orbital-stage[data-paused='true'] .orbit-revolve-cw,
+.orbital-stage[data-paused='true'] .orbit-counter-cw,
+.orbital-stage[data-paused='true'] .orbit-revolve-ccw,
+.orbital-stage[data-paused='true'] .orbit-counter-ccw,
+.orbital-stage[data-paused='true'] .orbit-self-spin,
+.orbital-stage[data-paused='true'] .orbit-self-spin-reverse {
+  animation-play-state: paused;
+}
+
+/* Subtle 3D Hover Tilt & Specular Glow — Virtual Wallet Card */
+.wallet-card-3d-stage {
+  perspective: 1100px;
+}
+
+.wallet-card-3d {
+  --wallet-rx: 0deg;
+  --wallet-ry: 0deg;
+  --wallet-mx: 50%;
+  --wallet-my: 50%;
+  --wallet-glow-opacity: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--wallet-rx)) rotateY(var(--wallet-ry)) translateZ(0);
+  transition:
+    transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.wallet-card-3d[data-tilting='true'] {
+  transition:
+    transform 80ms ease-out,
+    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  border-color: rgba(125, 211, 252, 0.28);
+  box-shadow:
+    0 24px 52px rgba(2, 6, 23, 0.74),
+    0 0 32px rgba(56, 189, 248, 0.14),
+    0 0 1px rgba(125, 211, 252, 0.45);
+}
+
+.wallet-card-sheen {
+  background: radial-gradient(
+    420px circle at var(--wallet-mx) var(--wallet-my),
+    rgba(56, 189, 248, 0.16),
+    rgba(16, 185, 129, 0.06) 38%,
+    transparent 70%
+  );
+  opacity: var(--wallet-glow-opacity);
+  transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wallet-card-rim {
+  background: radial-gradient(
+    320px circle at var(--wallet-mx) var(--wallet-my),
+    rgba(255, 255, 255, 0.24),
+    rgba(56, 189, 248, 0.16) 32%,
+    transparent 65%
+  );
+  opacity: var(--wallet-glow-opacity);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  padding: 1px;
+  transition: opacity 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wallet-card-3d[data-tilting='true'] .wallet-emv-chip {
+  filter: drop-shadow(0 4px 10px rgba(245, 158, 11, 0.32)) brightness(1.06);
+  transform: translateZ(14px);
+}
+
+.wallet-emv-chip {
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), filter 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Subtle 3D Hover Tilt & Ambient Glow — Home Quick Action Buttons */
+.quick-action-3d {
+  --qa-rx: 0deg;
+  --qa-ry: 0deg;
+  --qa-mx: 50%;
+  --qa-my: 50%;
+  --qa-glow: 0;
+  transform: perspective(640px) rotateX(var(--qa-rx)) rotateY(var(--qa-ry)) translateY(0) scale(1);
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 190ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.quick-action-3d:hover,
+.quick-action-3d:focus-visible {
+  transform: perspective(640px) rotateX(var(--qa-rx)) rotateY(var(--qa-ry)) translateY(-3px) scale(1.015);
+}
+
+.quick-action-3d[data-tilting='true'] {
+  transition:
+    transform 75ms ease-out,
+    background-color 160ms ease-out,
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out;
+}
+
+.quick-action-3d:active {
+  transform: perspective(640px) rotateX(0deg) rotateY(0deg) translateY(0) scale(0.96);
+}
+
+.quick-action-3d-emerald:hover,
+.quick-action-3d-emerald:focus-visible {
+  background-color: rgba(16, 185, 129, 0.08);
+  border-color: rgba(52, 211, 153, 0.32);
+  box-shadow:
+    0 12px 24px rgba(2, 6, 23, 0.45),
+    0 0 22px rgba(16, 185, 129, 0.18);
+}
+
+.quick-action-3d-sky:hover,
+.quick-action-3d-sky:focus-visible {
+  background-color: rgba(56, 189, 248, 0.09);
+  border-color: rgba(56, 189, 248, 0.36);
+  box-shadow:
+    0 12px 24px rgba(2, 6, 23, 0.45),
+    0 0 22px rgba(56, 189, 248, 0.22);
+}
+
+.quick-action-spotlight-emerald {
+  background: radial-gradient(
+    110px circle at var(--qa-mx) var(--qa-my),
+    rgba(52, 211, 153, 0.24),
+    transparent 70%
+  );
+  opacity: var(--qa-glow);
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.quick-action-spotlight-sky {
+  background: radial-gradient(
+    110px circle at var(--qa-mx) var(--qa-my),
+    rgba(56, 189, 248, 0.26),
+    transparent 70%
+  );
+  opacity: var(--qa-glow);
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.quick-action-orb-emerald {
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease;
+}
+
+.group:hover .quick-action-orb-emerald,
+.group:focus-visible .quick-action-orb-emerald {
+  transform: translateY(-2px) scale(1.07);
+  box-shadow:
+    0 8px 20px rgba(16, 185, 129, 0.42),
+    0 0 0 4px rgba(16, 185, 129, 0.14);
+}
+
+.quick-action-orb-sky {
+  transition:
+    transform 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 190ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms ease;
+}
+
+.group:hover .quick-action-orb-sky,
+.group:focus-visible .quick-action-orb-sky {
+  transform: translateY(-2px) scale(1.07);
+  box-shadow:
+    0 8px 20px rgba(56, 189, 248, 0.46),
+    0 0 0 4px rgba(56, 189, 248, 0.16);
+}
+
+/* Subtle 3D Lift & Soft Glow for Home Service Quick Tiles */
+.service-tile-3d {
+  transition:
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.service-tile-3d:hover,
+.service-tile-3d:focus-visible {
+  transform: perspective(540px) translateY(-2.5px) rotateX(4deg);
+  box-shadow:
+    0 10px 20px rgba(2, 6, 23, 0.38),
+    0 0 16px rgba(56, 189, 248, 0.1);
+}
+
+.service-tile-3d:active {
+  transform: translateY(0) scale(0.96);
+}
+
+@media (hover: none) {
+  .wallet-card-3d,
+  .quick-action-3d,
+  .service-tile-3d {
+    transform: none !important;
+  }
+}
+
+/* Unified 3XHUB Animated Success Modal / Bottom Sheet */
+@keyframes successBackdropFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes successSheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes successModalScale {
+  from {
+    opacity: 0;
+    transform: scale(0.93) translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes successBadgePop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.07);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes successCheckDraw {
+  0% {
+    stroke-dashoffset: 48;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes successRipplePulse {
+  0% {
+    transform: scale(0.86);
+    opacity: 0.65;
+  }
+  75% {
+    transform: scale(1.52);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.52);
+    opacity: 0;
+  }
+}
+
+.animate-success-backdrop {
+  animation: successBackdropFade 220ms ease-out forwards;
+}
+
+.animate-success-sheet {
+  animation: successSheetUp 340ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (min-width: 640px) {
+  .animate-success-sheet {
+    animation: successModalScale 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+.animate-success-pop {
+  animation: successBadgePop 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-success-check {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: successCheckDraw 480ms cubic-bezier(0.22, 1, 0.36, 1) 180ms forwards;
+}
+
+.animate-success-ripple {
+  animation: successRipplePulse 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.animate-success-ripple-delayed {
+  animation: successRipplePulse 2.2s cubic-bezier(0.2, 0.8, 0.2, 1) 1.05s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-3d,
+  .marquee-track,
+  .orbit-revolve-cw,
+  .orbit-counter-cw,
+  .orbit-revolve-ccw,
+  .orbit-counter-ccw,
+  .orbit-self-spin,
+  .orbit-self-spin-reverse,
+  .animate-success-backdrop,
+  .animate-success-sheet,
+  .animate-success-pop,
+  .animate-success-ripple,
+  .animate-success-ripple-delayed {
+    animation: none;
+  }
+
+  .animate-success-check {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .wallet-card-3d,
+  .quick-action-3d,
+  .service-tile-3d,
+  .wallet-emv-chip,
+  .quick-action-orb-emerald,
+  .quick-action-orb-sky {
+    transition: none;
+    transform: none !important;
+  }
+}
+
+@media print {
+  body.printing-verified-slip * {
+    visibility: hidden !important;
+  }
+
+  body.printing-verified-slip #verified-slip-print-root,
+  body.printing-verified-slip #verified-slip-print-root * {
+    visibility: visible !important;
+  }
+
+  body.printing-verified-slip #verified-slip-print-root {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  body.printing-verified-slip[data-print-mode='thermal-58'] #verified-slip-print-root {
+    width: 58mm !important;
+  }
+
+  body.printing-verified-slip[data-print-mode='thermal-80'] #verified-slip-print-root {
+    width: 80mm !important;
+  }
+
+  body.printing-verified-slip[data-print-mode='a4'] #verified-slip-print-root {
+    width: 100% !important;
+    max-width: 210mm !important;
+  }
+}

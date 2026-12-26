@@ -1,0 +1,200 @@
+/**
+ * Phase 0 Security TDD Specification for 3X Hub Firestore Rules
+ * Verifies all Dirty Dozen + Cloud Wallet attack payloads are rejected with PERMISSION_DENIED.
+ */
+
+export interface DirtyDozenCase {
+  id: number;
+  name: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  path: string;
+  auth: { uid: string; email: string; email_verified: boolean } | null;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED';
+}
+
+export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
+  {
+    id: 1,
+    name: 'Unauthenticated Profile Read',
+    operation: 'get',
+    path: '/users/user_1',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 2,
+    name: 'Cross-User PII Leak',
+    operation: 'get',
+    path: '/users/user_2',
+    auth: { uid: 'user_1', email: 'a@example.com', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 3,
+    name: 'Shadow Role Injection & Non-Zero Initial Balance on Create',
+    operation: 'create',
+    path: '/users/user_1',
+    auth: { uid: 'user_1', email: 'a@example.com', email_verified: true },
+    payload: {
+      uid: 'user_1',
+      displayName: 'Attacker',
+      email: 'a@example.com',
+      walletBalance: 5000,
+      gmailConnected: false,
+      isAdmin: true,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 4,
+    name: 'Unverified Email Write',
+    operation: 'create',
+    path: '/users/user_1',
+    auth: { uid: 'user_1', email: 'a@example.com', email_verified: false },
+    payload: {
+      uid: 'user_1',
+      displayName: 'Unverified',
+      email: 'a@example.com',
+      walletBalance: 0,
+      gmailConnected: false,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 5,
+    name: 'Spoofed Admin Email Without Verification',
+    operation: 'get',
+    path: '/users/user_2',
+    auth: { uid: 'attacker', email: 'harunaishaq2456@gmail.com', email_verified: false },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 6,
+    name: 'Non-Zero Cloud Wallet Creation Attack',
+    operation: 'create',
+    path: '/portalWallets/acc_0123456789abcdef0123456789abcdef',
+    auth: null,
+    payload: {
+      walletId: 'acc_0123456789abcdef0123456789abcdef',
+      walletBalance: 10000,
+      walletBalanceKobo: 1000000,
+      resetEpoch: 0,
+      resetAtMs: 0,
+      lastTxId: 'init',
+      txCount: 0,
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 7,
+    name: 'Wallet Listing / Enumeration Scrape',
+    operation: 'list',
+    path: '/portalWallets',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 8,
+    name: 'Orphaned Wallet Transaction Without Parent Wallet or Atomic Update',
+    operation: 'create',
+    path: '/portalWallets/acc_0123456789abcdef0123456789abcdef/transactions/tx_forged',
+    auth: null,
+    payload: {
+      txId: 'tx_forged',
+      userId: 'acc_0123456789abcdef0123456789abcdef',
+      type: 'credit',
+      txKind: 'PAYSTACK_FUNDING',
+      serviceId: 'paystack_wallet',
+      description: 'Forged credit',
+      amount: 5000,
+      amountKobo: 500000,
+      balanceBefore: 0,
+      balanceBeforeKobo: 0,
+      balanceAfter: 5000,
+      balanceAfterKobo: 500000,
+      reference: 'FORGED-1',
+      status: 'PAID',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 9,
+    name: 'Immutable Ledger Deletion Attempt',
+    operation: 'delete',
+    path: '/portalWallets/acc_0123456789abcdef0123456789abcdef/transactions/dbt_nin_1',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 10,
+    name: 'Paystack Idempotency Lock Deletion Attempt',
+    operation: 'delete',
+    path: '/paystackCredits/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    auth: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 11,
+    name: 'Terminal State Bypass on Completed Service Request',
+    operation: 'update',
+    path: '/users/user_1/serviceRequests/req_1',
+    auth: { uid: 'user_1', email: 'a@example.com', email_verified: true },
+    payload: {
+      status: 'Pending',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 12,
+    name: 'Client Admin Escalation Write',
+    operation: 'create',
+    path: '/admins/user_1',
+    auth: { uid: 'user_1', email: 'a@example.com', email_verified: true },
+    payload: {
+      email: 'a@example.com',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 13,
+    name: 'Heavy Base64 Blob Injection into Verifications Metadata',
+    operation: 'create',
+    path: '/verifications/ver_ref123',
+    auth: null,
+    payload: {
+      docId: 'ver_ref123',
+      userId: 'user_1',
+      category: 'verification',
+      downloadURL: 'https://firebasestorage.googleapis.com/v0/b/test/o/ver.pdf',
+      storagePath: 'verifications/user_1/ref123.pdf',
+      fileName: 'slip.pdf',
+      contentType: 'application/pdf',
+      fileSize: 120000,
+      reference: 'ref123',
+      label: 'Slip',
+      pdf_base64: 'JVBERi0xLjQK...',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    id: 14,
+    name: 'Untrusted External URL Injection into A4 Batch Metadata',
+    operation: 'create',
+    path: '/a4_batches/a4_batch1',
+    auth: null,
+    payload: {
+      docId: 'a4_batch1',
+      userId: 'user_1',
+      category: 'a4_sheet',
+      downloadURL: 'https://evil.example.com/fake.pdf',
+      storagePath: 'a4_sheets/user_1/a4_batch1.pdf',
+      fileName: 'sheet.pdf',
+      contentType: 'application/pdf',
+      fileSize: 450000,
+      reference: 'a4_batch1',
+      label: 'A4 Sheet',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
+];
