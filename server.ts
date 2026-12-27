@@ -448,8 +448,16 @@ function isEnvPasscodeConfigured(): boolean {
   return Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
 }
 
-function verifyEnvPasscode(input: string): boolean {
-  const configured = process.env.ADMIN_PASSCODE?.trim();
+function getConfiguredAdminPasscode(role: AdminRole): string | null {
+  const configured =
+    role === 'super_admin'
+      ? process.env.ADMIN_PASSCODE?.trim()
+      : process.env.ADMIN_1_PASSCODE?.trim();
+  return configured || null;
+}
+
+function verifyConfiguredAdminPasscode(role: AdminRole, input: string): boolean {
+  const configured = getConfiguredAdminPasscode(role);
   if (!configured) return false;
   const inputHash = crypto.createHash('sha256').update(input).digest();
   const expectedHash = crypto.createHash('sha256').update(configured).digest();
@@ -2769,6 +2777,32 @@ app.post('/api/auth/login', async (req, res) => {
     return;
   }
 
+  const matchedAdminProfile = resolveAdminProfileByIdentifier(identifier);
+  if (matchedAdminProfile) {
+    const configuredPasscode = getConfiguredAdminPasscode(matchedAdminProfile.role);
+    if (!configuredPasscode) {
+      const envName =
+        matchedAdminProfile.role === 'super_admin' ? 'ADMIN_PASSCODE' : 'ADMIN_1_PASSCODE';
+      res.status(503).json({
+        error: `Admin sign-in is not configured. Set ${envName} in the server environment.`,
+      });
+      return;
+    }
+    if (!verifyConfiguredAdminPasscode(matchedAdminProfile.role, password)) {
+      res.status(401).json({ error: 'Invalid administrator credentials.' });
+      return;
+    }
+    const adminRecord = ensureAdminRegisteredUserRecord(matchedAdminProfile);
+    const token = issueUserSession(adminRecord, matchedAdminProfile.role);
+    savePortalState();
+    setUserSessionCookie(res, token);
+    res.json({
+      token,
+      user: buildPublicUserPayload(adminRecord, matchedAdminProfile.role),
+    });
+    return;
+  }
+
   if (isDeletedUserKey(identifier)) {
     res.status(403).json({
       error: 'This 3XHUB account has been permanently removed. Please contact support.',
@@ -2784,7 +2818,11 @@ app.post('/api/auth/login', async (req, res) => {
     });
     return;
   }
-  if (localUser && verifyPassword(password, localUser.passwordHash)) {
+  if (
+    localUser &&
+    resolveUserSessionRole(localUser.email) === 'user' &&
+    verifyPassword(password, localUser.passwordHash)
+  ) {
     const role = resolveUserSessionRole(localUser.email);
     if ((role === 'super_admin' || role === 'admin_1') && isPrimaryAdminProfileEmail(localUser.email)) {
       const liveAdmin = getAdminProfileByRole(role);
@@ -2801,79 +2839,7 @@ app.post('/api/auth/login', async (req, res) => {
     return;
   }
 
-  // 2. Check persisted admin profiles (Super Admin / Admin 1 passcode or env ADMIN_PASSCODE)
-  const matchedAdminProfile = resolveAdminProfileByIdentifier(identifier);
-  if (matchedAdminProfile) {
-    let adminAuthenticated = false;
-    if (
-      matchedAdminProfile.passwordHash &&
-      verifyPassword(password, matchedAdminProfile.passwordHash)
-    ) {
-      adminAuthenticated = true;
-    } else if (
-      matchedAdminProfile.role === 'super_admin' &&
-      claimedAdmin &&
-      verifyPassword(password, claimedAdmin.passwordHash)
-    ) {
-      adminAuthenticated = true;
-    } else if (
-      matchedAdminProfile.role === 'super_admin' &&
-      isEnvPasscodeConfigured() &&
-      verifyEnvPasscode(password)
-    ) {
-      adminAuthenticated = true;
-    }
-
-    if (adminAuthenticated) {
-      const adminRecord = ensureAdminRegisteredUserRecord(matchedAdminProfile);
-      const token = issueUserSession(adminRecord, matchedAdminProfile.role);
-      savePortalState();
-      setUserSessionCookie(res, token);
-      res.json({
-        token,
-        user: buildPublicUserPayload(adminRecord, matchedAdminProfile.role),
-      });
-      return;
-    }
-  }
-
-  // 2.5. Check persistent Cloud Firestore Admin Vault (survives container restarts & Vercel cold starts)
-  try {
-    const { verifyAdminVaultCloud } = await loadCloudAuth();
-    const cloudAdmin = await verifyAdminVaultCloud(identifier, password);
-    if (cloudAdmin.ok && cloudAdmin.admin) {
-      const role = cloudAdmin.admin.role;
-      const profile = adminProfiles[role];
-      const hashed = hashPassword(password);
-      profile.passwordHash = hashed;
-      if (!profile.updatedAtMs) {
-        profile.email = cloudAdmin.admin.email;
-        profile.username = cloudAdmin.admin.username;
-        profile.name = cloudAdmin.admin.name;
-      }
-      if (role === 'super_admin' && !claimedAdmin) {
-        claimedAdmin = {
-          email: profile.email,
-          username: profile.username,
-          passwordHash: hashed,
-        };
-      }
-      const adminRecord = ensureAdminRegisteredUserRecord(profile);
-      adminRecord.passwordHash = hashed;
-      const token = issueUserSession(adminRecord, role);
-      savePortalState();
-      setUserSessionCookie(res, token);
-      res.json({
-        token,
-        user: buildPublicUserPayload(adminRecord, role),
-      });
-      return;
-    }
-  } catch (err) {
-    console.warn('Cloud admin vault check skipped:', err);
-  }
-
-  // 3. Check Cloud Firestore account vault (works across Vercel serverless cold starts)
+  // Authenticate normal user accounts through the server-side cloud account service.
   try {
     const { loginAccountCloud } = await loadCloudAuth();
     const cloudLogin = await loginAccountCloud(identifier, password);
@@ -2881,9 +2847,12 @@ app.post('/api/auth/login', async (req, res) => {
       const cu = cloudLogin.user;
       const normalizedEmail = cu.email.toLowerCase();
       const role = resolveUserSessionRole(normalizedEmail);
-      const liveAdmin = role === 'super_admin' || role === 'admin_1' ? getAdminProfileByRole(role) : null;
-      const effectiveEmail = liveAdmin ? liveAdmin.email.toLowerCase() : normalizedEmail;
-      const effectiveUsername = liveAdmin ? liveAdmin.username : cu.username;
+      if (role !== 'user') {
+        res.status(401).json({ error: 'Invalid administrator credentials.' });
+        return;
+      }
+      const effectiveEmail = normalizedEmail;
+      const effectiveUsername = cu.username;
       const cloudHasPin = Boolean(cu.pinSalt && cu.cloudPinHash);
       const cloudPinTag =
         cu.pinSalt && cu.cloudPinHash
@@ -3150,115 +3119,23 @@ app.post('/api/auth/logout', (req, res) => {
 // ============================================================================
 app.get('/api/admin/auth-status', (_req, res) => {
   const envConfigured = isEnvPasscodeConfigured();
-  const needsSetup = !envConfigured && claimedAdmin === null;
+  const admin1Configured = Boolean(getConfiguredAdminPasscode('admin_1'));
   res.json({
-    needsSetup,
+    needsSetup: !envConfigured,
     isConfiguredViaEnv: envConfigured,
+    admin1ConfiguredViaEnv: admin1Configured,
   });
 });
 
 app.post('/api/admin/firebase-login', async (req, res) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-  if (!checkAdminAuthRateLimit(clientIp)) {
-    res.status(429).json({ error: 'Too many sign-in attempts. Please wait a few minutes and try again.' });
-    return;
-  }
-
-  const idToken = String(req.body?.idToken || '').trim();
-  if (!idToken) {
-    res.status(400).json({ error: 'Missing Firebase verification token.' });
-    return;
-  }
-
-  const verified = await verifyFirebaseIdToken(idToken);
-  if (!verified || !verified.email) {
-    res.status(401).json({ error: 'Invalid or expired Firebase sign-in session. Please try again.' });
-    return;
-  }
-
-  if (!verified.emailVerified) {
-    res.status(403).json({
-      code: 'EMAIL_NOT_VERIFIED',
-      error: 'Please verify your email address in your inbox, then click Continue.',
-    });
-    return;
-  }
-
-  const matched = resolveAdminRoleByEmail(verified.email);
-  if (!matched) {
-    res.status(403).json({
-      error: 'This account is not authorized for management access.',
-    });
-    return;
-  }
-
-  // Use the verified Firebase ID token directly as the Bearer token so Vercel cold-starts stay 100% verified
-  res.json({
-    token: idToken,
-    email: matched.email,
-    username: matched.username,
-    role: matched.role,
-    permissions: matched.permissions,
+  res.status(410).json({
+    error: 'This sign-in method is no longer supported. Use the server-configured admin credentials.',
   });
 });
 
 app.post('/api/admin/bootstrap-claim', (req, res) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-  if (!checkAdminAuthRateLimit(clientIp)) {
-    res.status(429).json({ error: 'Too many admin authentication attempts. Please try again later.' });
-    return;
-  }
-
-  if (isEnvPasscodeConfigured() || claimedAdmin !== null) {
-    res.status(403).json({
-      error: 'Admin passcode is already claimed or configured via ADMIN_PASSCODE secret.',
-    });
-    return;
-  }
-
-  const passcode = String(req.body?.passcode || req.body?.password || '').trim();
-  const email = String(req.body?.email || getSuperAdminEmail()).trim().toLowerCase().slice(0, 120);
-  const username = String(req.body?.username || getSuperAdminUsername())
-    .trim()
-    .replace(/^@+/, '')
-    .slice(0, 32);
-
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    res.status(400).json({ error: 'Enter a valid email address.' });
-    return;
-  }
-  if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
-    res.status(400).json({ error: 'Username must be 3-24 letters, numbers, or underscores.' });
-    return;
-  }
-  if (passcode.length < 6) {
-    res.status(400).json({ error: 'Passcode must be at least 6 characters.' });
-    return;
-  }
-
-  const hashed = hashPassword(passcode);
-  claimedAdmin = {
-    email,
-    username,
-    passwordHash: hashed,
-  };
-  adminProfiles.super_admin.email = email;
-  adminProfiles.super_admin.username = username;
-  adminProfiles.super_admin.passwordHash = hashed;
-  adminProfiles.super_admin.updatedAt = new Date().toISOString();
-  adminProfiles.super_admin.updatedAtMs = Date.now();
-  const adminRecord = ensureAdminRegisteredUserRecord(adminProfiles.super_admin);
-  const token = issueUserSession(adminRecord, 'super_admin');
-  savePortalState();
-  setUserSessionCookie(res, token);
-
-  res.json({
-    token,
-    email: adminProfiles.super_admin.email,
-    username: adminProfiles.super_admin.username,
-    role: 'super_admin',
-    permissions: SUPER_ADMIN_PERMISSIONS,
-    message: 'Access claimed and session started.',
+  res.status(410).json({
+    error: 'Admin self-claim is disabled. Set ADMIN_PASSCODE in the server environment.',
   });
 });
 
@@ -3285,37 +3162,29 @@ app.post('/api/admin/login', async (req, res) => {
 
   const matchedAdmin = resolveAdminProfileByIdentifier(rawIdentifier);
   if (matchedAdmin) {
-    let authenticated = false;
-    if (matchedAdmin.passwordHash && verifyPassword(passcode, matchedAdmin.passwordHash)) {
-      authenticated = true;
-    } else if (
-      matchedAdmin.role === 'super_admin' &&
-      claimedAdmin &&
-      verifyPassword(passcode, claimedAdmin.passwordHash)
-    ) {
-      authenticated = true;
-    } else if (
-      matchedAdmin.role === 'super_admin' &&
-      isEnvPasscodeConfigured() &&
-      verifyEnvPasscode(passcode)
-    ) {
-      authenticated = true;
-    }
-
-    if (authenticated) {
-      const adminRecord = ensureAdminRegisteredUserRecord(matchedAdmin);
-      const token = issueUserSession(adminRecord, matchedAdmin.role);
-      savePortalState();
-      setUserSessionCookie(res, token);
-      res.json({
-        token,
-        email: matchedAdmin.email,
-        username: matchedAdmin.username,
-        role: matchedAdmin.role,
-        permissions: getPermissionsForRole(matchedAdmin.role),
+    if (!getConfiguredAdminPasscode(matchedAdmin.role)) {
+      const envName = matchedAdmin.role === 'super_admin' ? 'ADMIN_PASSCODE' : 'ADMIN_1_PASSCODE';
+      res.status(503).json({
+        error: `Admin sign-in is not configured. Set ${envName} in the server environment.`,
       });
       return;
     }
+    if (!verifyConfiguredAdminPasscode(matchedAdmin.role, passcode)) {
+      res.status(401).json({ error: 'Invalid credentials.' });
+      return;
+    }
+    const adminRecord = ensureAdminRegisteredUserRecord(matchedAdmin);
+    const token = issueUserSession(adminRecord, matchedAdmin.role);
+    savePortalState();
+    setUserSessionCookie(res, token);
+    res.json({
+      token,
+      email: matchedAdmin.email,
+      username: matchedAdmin.username,
+      role: matchedAdmin.role,
+      permissions: getPermissionsForRole(matchedAdmin.role),
+    });
+    return;
   }
 
   // Check dynamically provisioned Staff Admins (created by Super Admin with random username & password)
@@ -3338,82 +3207,12 @@ app.post('/api/admin/login', async (req, res) => {
     }
   }
 
-  try {
-    const { verifyAdminVaultCloud } = await loadCloudAuth();
-    const cloudAdmin = await verifyAdminVaultCloud(rawIdentifier, passcode);
-    if (cloudAdmin.ok && cloudAdmin.admin) {
-      const role = cloudAdmin.admin.role;
-      const profile = adminProfiles[role];
-      const hashed = hashPassword(passcode);
-      profile.passwordHash = hashed;
-      if (!profile.updatedAtMs) {
-        profile.email = cloudAdmin.admin.email;
-        profile.username = cloudAdmin.admin.username;
-        profile.name = cloudAdmin.admin.name;
-      }
-      const adminRecord = ensureAdminRegisteredUserRecord(profile);
-      adminRecord.passwordHash = hashed;
-      const token = issueUserSession(adminRecord, role);
-      savePortalState();
-      setUserSessionCookie(res, token);
-      res.json({
-        token,
-        email: profile.email,
-        username: profile.username,
-        role,
-        permissions: getPermissionsForRole(role),
-      });
-      return;
-    }
-  } catch (err) {
-    console.warn('Cloud admin vault login fallback error:', err);
-  }
-
   res.status(401).json({ error: 'Invalid credentials.' });
 });
 
 app.post('/api/admin/passcode/update', requireSuperAdminAuth, (req, res) => {
-  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-  if (!checkAdminAuthRateLimit(clientIp)) {
-    res.status(429).json({ error: 'Too many requests. Please wait a few minutes and try again.' });
-    return;
-  }
-
-  const newPasscode = String(req.body?.newPasscode || '').trim();
-  const confirmPasscode = String(req.body?.confirmPasscode || '').trim();
-
-  if (newPasscode.length < 6 || newPasscode.length > 128) {
-    res.status(400).json({ error: 'New passcode must be between 6 and 128 characters.' });
-    return;
-  }
-  if (confirmPasscode && newPasscode !== confirmPasscode) {
-    res.status(400).json({ error: 'Passcodes do not match.' });
-    return;
-  }
-
-  const session = (req as AdminAuthedRequest).adminSession!;
-  const hashed = hashPassword(newPasscode);
-  const currentEmail = adminProfiles.super_admin.email || session.email || getSuperAdminEmail();
-  const currentUsername =
-    adminProfiles.super_admin.username || session.username || getSuperAdminUsername();
-
-  claimedAdmin = {
-    email: currentEmail,
-    username: currentUsername,
-    passwordHash: hashed,
-  };
-  adminProfiles.super_admin.passwordHash = hashed;
-  adminProfiles.super_admin.updatedAt = new Date().toISOString();
-  adminProfiles.super_admin.updatedAtMs = Date.now();
-  const existingRecord = registeredUsers.get(currentEmail.toLowerCase());
-  if (existingRecord) {
-    existingRecord.passwordHash = hashed;
-  }
-  savePortalState();
-
-  res.json({
-    ok: true,
-    message: 'Super Admin Owner Passcode updated successfully.',
+  res.status(410).json({
+    error: 'Admin passcodes are managed in the server environment. Update ADMIN_PASSCODE in Vercel.',
   });
 });
 
@@ -6605,6 +6404,7 @@ app.post('/api/paystack/verify', requireVerifiedPortalAuth, handlePaystackVerify
 app.post('/api/paystack/verify-payment', requireVerifiedPortalAuth, handlePaystackVerifyTransaction);
 
 const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promise<void> => {
+  let sensitiveKycNumber = '';
   try {
     const authUser = (req as Request & { authUser?: RegisteredUserRecord | null }).authUser;
 
@@ -6629,6 +6429,7 @@ const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promi
     const customerEmail = authUser?.email || String(req.body?.customerEmail || '').trim().toLowerCase().slice(0, 120);
     const kycType = String(req.body?.kycType || '').trim().toLowerCase();
     const kycNumber = String(req.body?.kycNumber || '').replace(/\s+/g, '').trim();
+    sensitiveKycNumber = kycNumber;
 
     if (!customerEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail)) {
       res.status(400).json({ error: 'A valid user email is required.' });
@@ -6682,7 +6483,7 @@ const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promi
       }),
     });
 
-    const customerJson = (await customerRes.json()) as {
+    const customerJson = (await customerRes.json().catch(() => ({}))) as {
       status?: boolean;
       message?: string;
       data?: { customer_code?: string };
@@ -6690,6 +6491,9 @@ const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promi
 
     const customerCode = customerJson?.data?.customer_code;
     if (!customerRes.ok || !customerCode) {
+      console.error(
+        `[Paystack DVA] Customer registration failed (${customerRes.status}): ${String(customerJson?.message || 'Unknown Paystack error').replaceAll(kycNumber, '[redacted]').slice(0, 500)}`
+      );
       res.status(502).json({
         error: customerJson?.message || 'Unable to register customer profile on Paystack.',
       });
@@ -6753,7 +6557,7 @@ const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promi
       }),
     });
 
-    const dvaJson = (await dvaRes.json()) as {
+    const dvaJson = (await dvaRes.json().catch(() => ({}))) as {
       status?: boolean;
       message?: string;
       data?: {
@@ -6764,6 +6568,9 @@ const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promi
     };
 
     if (!dvaRes.ok || !dvaJson?.status || !dvaJson.data?.account_number) {
+      console.error(
+        `[Paystack DVA] Allocation failed (${dvaRes.status}): ${String(dvaJson?.message || 'Paystack did not return an account number').replaceAll(kycNumber, '[redacted]').slice(0, 500)}`
+      );
       res.status(502).json({
         error:
           dvaJson?.message ||
@@ -6796,8 +6603,14 @@ const handleDedicatedVirtualAccount = async (req: Request, res: Response): Promi
       accounts: [account],
     });
   } catch (err) {
-    console.error('Paystack dedicated-account error:', err);
-    res.status(500).json({ error: 'Unable to fetch live Paystack dedicated virtual account.' });
+    const message = err instanceof Error ? err.message : 'Unknown server error';
+    const safeMessage = sensitiveKycNumber
+      ? message.replaceAll(sensitiveKycNumber, '[redacted]').slice(0, 500)
+      : message.slice(0, 500);
+    console.error(`[Paystack DVA] Request failed: ${safeMessage}`);
+    res.status(502).json({
+      error: 'Unable to reach Paystack to allocate a dedicated virtual account. Please try again.',
+    });
   }
 };
 

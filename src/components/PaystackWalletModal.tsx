@@ -633,7 +633,7 @@ export default function PaystackWalletModal({
     setLoading(true);
     setErrorMsg('');
     try {
-      const response = await apiFetch('/api/virtual-account', {
+      const response = await apiFetch('/api/paystack/dedicated-account', {
         method: 'POST',
         tokenOverride: authSessionToken ?? undefined,
         body: JSON.stringify({

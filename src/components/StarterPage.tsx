@@ -207,7 +207,7 @@ export default function StarterPage({ onNavigateAuth }: StarterPageProps) {
 
     let frameId = 0;
     let disposed = false;
-    const clock = new THREE.Clock();
+    let previousFrameTime = performance.now();
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -232,7 +232,9 @@ export default function StarterPage({ onNavigateAuth }: StarterPageProps) {
 
     function tick() {
       if (disposed) return;
-      const dt = Math.min(clock.getDelta(), 0.1);
+      const currentFrameTime = performance.now();
+      const dt = Math.min((currentFrameTime - previousFrameTime) / 1000, 0.1);
+      previousFrameTime = currentFrameTime;
       globe.rotation.y += 0.18 * dt;
       globe.rotation.x += 0.09 * dt;
       innerCore.rotation.y -= 0.25 * dt;
