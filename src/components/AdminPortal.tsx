@@ -212,12 +212,6 @@ export default function AdminPortal({
   const [sessionVerified, setSessionVerified] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [totalAgentsCount, setTotalAgentsCount] = useState<number>(0);
-  const [newOwnerPasscode, setNewOwnerPasscode] = useState('');
-  const [confirmOwnerPasscode, setConfirmOwnerPasscode] = useState('');
-  const [passcodeBusy, setPasscodeBusy] = useState(false);
-  const [passcodeErr, setPasscodeErr] = useState('');
-  const [passcodeMsg, setPasscodeMsg] = useState('');
-
   const [activePage, setActivePage] = useState<AdminPageId>('overview');
   const [reviewSubTab, setReviewSubTab] = useState<ReviewSubTab>('manual_reviews');
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('vtu_hub');
@@ -725,41 +719,6 @@ export default function AdminPortal({
       showToast('Admin profile saved.');
     } finally {
       setProfileBusy(false);
-    }
-  };
-
-  const handleUpdatePasscode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPasscodeErr('');
-    setPasscodeMsg('');
-    if (newOwnerPasscode.trim().length < 6) {
-      setPasscodeErr('New passcode must be at least 6 characters.');
-      return;
-    }
-    if (newOwnerPasscode.trim() !== confirmOwnerPasscode.trim()) {
-      setPasscodeErr('Passcodes do not match.');
-      return;
-    }
-    setPasscodeBusy(true);
-    try {
-      const res = await apiFetch('/api/admin/passcode/update', {
-        method: 'POST',
-        body: JSON.stringify({
-          newPasscode: newOwnerPasscode.trim(),
-          confirmPasscode: confirmOwnerPasscode.trim(),
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
-      if (!res.ok) {
-        setPasscodeErr(data.error || 'Failed to update owner passcode.');
-        return;
-      }
-      setNewOwnerPasscode('');
-      setConfirmOwnerPasscode('');
-      setPasscodeMsg(data.message || 'Owner passcode updated.');
-      showToast('Owner passcode updated.');
-    } finally {
-      setPasscodeBusy(false);
     }
   };
 
@@ -2430,34 +2389,14 @@ export default function AdminPortal({
                         <div className="flex items-center gap-2">
                           <Lock className="w-4 h-4 text-sky-400" />
                           <h3 className="text-base font-bold text-white">
-                            Update Super Admin Owner Passcode
+                            Super Admin Sign-in
                           </h3>
                         </div>
-                        <form onSubmit={(e) => void handleUpdatePasscode(e)} className="space-y-3">
-                          <input
-                            type="password"
-                            placeholder="New Owner Passcode"
-                            value={newOwnerPasscode}
-                            onChange={(e) => setNewOwnerPasscode(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#070D1B] border border-white/15 text-sm text-white outline-none focus:border-sky-400"
-                          />
-                          <input
-                            type="password"
-                            placeholder="Confirm New Passcode"
-                            value={confirmOwnerPasscode}
-                            onChange={(e) => setConfirmOwnerPasscode(e.target.value)}
-                            className="w-full px-3.5 py-2.5 rounded-xl bg-[#070D1B] border border-white/15 text-sm text-white outline-none focus:border-sky-400"
-                          />
-                          {passcodeErr && <p className="text-xs text-rose-400">{passcodeErr}</p>}
-                          {passcodeMsg && <p className="text-xs text-emerald-400">{passcodeMsg}</p>}
-                          <button
-                            type="submit"
-                            disabled={passcodeBusy}
-                            className="glow-btn px-5 py-2.5 rounded-xl text-slate-950 font-bold text-xs cursor-pointer disabled:opacity-60"
-                          >
-                            {passcodeBusy ? 'Saving...' : 'Update Owner Passcode'}
-                          </button>
-                        </form>
+                        <p className="text-sm text-slate-300">
+                          The admin passcode is managed securely as <code>ADMIN_PASSCODE</code> in
+                          Vercel Project Settings → Environment Variables. Redeploy after changing
+                          it; it cannot be changed from the browser.
+                        </p>
                       </div>
                     )}
                   </div>

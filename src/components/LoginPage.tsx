@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import {
   checkUsernameAvailabilityCloud,
-  loginAccountCloud,
   registerAccountCloud,
 } from '../services/cloudAuth';
 import { apiFetch } from '../services/apiClient';
@@ -518,89 +517,43 @@ export default function LoginPage({
         } | null = null;
         let sessionToken: string | null = null;
 
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          shouldUseCloudFallback = false;
-          try {
-            const res = await fetch('/api/auth/login', {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-              },
-              body: JSON.stringify({
-                identifier: trimmedIdentifier,
-                password,
-              }),
-            });
-            const contentType = res.headers.get('content-type') || '';
-            if (res.status === 404 || res.status >= 502 || !contentType.includes('application/json')) {
-              shouldUseCloudFallback = true;
-              if (attempt === 0) continue;
-            } else {
-              const data = (await res.json().catch(() => ({}))) as {
-                token?: string;
-                user?: {
-                  id: string;
-                  name: string;
-                  username?: string;
-                  email: string;
-                  phone?: string;
-                  role?: 'user' | 'super_admin' | 'admin_1';
-                  isVerified: boolean;
-                };
-                error?: string;
-              };
-              if (!res.ok || !data.user) {
-                setIsError(true);
-                setStatusMsg(
-                  data.error ||
-                    'Invalid credentials. Check your username, email, phone number, or password.'
-                );
-                return;
-              }
-              authUser = data.user;
-              sessionToken = data.token || null;
-              break;
-            }
-          } catch {
-            shouldUseCloudFallback = true;
-          }
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            identifier: trimmedIdentifier,
+            password,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          token?: string;
+          user?: {
+            id: string;
+            name: string;
+            username?: string;
+            email: string;
+            phone?: string;
+            role?: 'user' | 'super_admin' | 'admin_1';
+            isVerified: boolean;
+          };
+          error?: string;
+        };
+        if (!res.ok || !data.user) {
+          setIsError(true);
+          setStatusMsg(
+            data.error ||
+              (res.status >= 500
+                ? 'The sign-in service is temporarily unavailable. Please try again shortly.'
+                : 'Invalid credentials. Check your username, email, phone number, or password.')
+          );
+          return;
         }
-
-        if (shouldUseCloudFallback) {
-          const cloudRes = await loginAccountCloud(trimmedIdentifier, password);
-          if (!cloudRes.ok || !cloudRes.user) {
-            setIsError(true);
-            setStatusMsg(
-              cloudRes.error ||
-                'Invalid credentials. Check your username, email, phone number, or password.'
-            );
-            return;
-          }
-          authUser = cloudRes.user;
-
-          // Mint live server session token once backend responds
-          try {
-            const tokenRes = await fetch('/api/auth/login', {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'XMLHttpRequest',
-              },
-              body: JSON.stringify({ identifier: cloudRes.user.email, password }),
-            });
-            if (tokenRes.ok) {
-              const tokenData = (await tokenRes.json().catch(() => ({}))) as { token?: string };
-              if (tokenData.token) {
-                sessionToken = tokenData.token;
-              }
-            }
-          } catch {
-            // keep cloud login result
-          }
-        }
+        authUser = data.user;
+        sessionToken = data.token || null;
 
         if (!authUser) {
           setIsError(true);
