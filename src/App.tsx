@@ -4,6 +4,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import { copyTextToClipboard } from './utils/clipboard';
 import {
   AlertCircle,
@@ -6618,6 +6619,8 @@ export default function App() {
         currentPage={activeDashboardService ? `Service: ${activeDashboardService}` : 'User Dashboard'}
         userName={activeUser?.name}
       />
+      {/* Vercel Web Analytics */}
+      <Analytics />
     </div>
   );
 }
